@@ -1138,6 +1138,7 @@ dependencies = [
  "clap",
  "enumflags2",
  "formatx",
+ "getrandom 0.4.1",
  "gettext-rs",
  "hkdf",
  "libc",

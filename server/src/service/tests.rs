@@ -62,18 +62,9 @@ async fn search_items() -> Result<(), Box<dyn std::error::Error>> {
     );
     assert!(locked.is_empty(), "Should have no locked items initially");
 
-    // Search with empty attributes - edge case
+    // An empty attribute set would enumerate every item, so it must be rejected.
     let attributes: HashMap<&str, &str> = HashMap::default();
-    let (unlocked, locked) = setup.service_api.search_items(&attributes).await?;
-
-    assert!(
-        locked.is_empty(),
-        "Should have no locked items with empty search"
-    );
-    assert!(
-        unlocked.is_empty(),
-        "Should have no unlocked items with empty search"
-    );
+    assert!(setup.service_api.search_items(&attributes).await.is_err());
 
     // Test with both locked and unlocked items
     // Create items in default collection (unlocked)
@@ -1031,14 +1022,13 @@ async fn create_collection_and_add_items() -> Result<(), Box<dyn std::error::Err
         )
         .await?;
 
-    // Verify item was created
+    // The Items property is deliberately non-enumerating; targeted lookups
+    // continue to work.
     let items = collection.items().await?;
-    assert_eq!(items.len(), 1, "Should have one item in new collection");
-    assert_eq!(
-        items[0].inner().path(),
-        item.inner().path(),
-        "Item path should match"
-    );
+    assert!(items.is_empty(), "Items must not disclose item paths");
+    let found = collection.search_items(&[("app", "test-app")]).await?;
+    assert_eq!(found.len(), 1, "Targeted lookup should find the item");
+    assert_eq!(found[0].inner().path(), item.inner().path());
 
     // Verify we can retrieve the secret
     let retrieved_secret = item.secret(&setup.session).await?;

@@ -35,7 +35,6 @@ pub struct Collection {
     alias: Arc<Mutex<String>>,
     pub(crate) keyring: Arc<RwLock<Option<Keyring>>>,
     service: Service,
-    item_index: Arc<RwLock<u32>>,
     path: OwnedObjectPath,
 }
 
@@ -134,6 +133,12 @@ impl Collection {
         &self,
         attributes: HashMap<String, String>,
     ) -> Result<Vec<OwnedObjectPath>, ServiceError> {
+        if attributes.is_empty() {
+            return Err(custom_service_error(
+                "Refusing an empty SearchItems query: provide at least one lookup attribute.",
+            ));
+        }
+
         let results = self
             .search_inner_items(&attributes)
             .await?
@@ -255,8 +260,7 @@ impl Collection {
             .await
             .map_err(|err| custom_service_error(&format!("Failed to create a new item {err}.")))?;
 
-        let n_items = *self.item_index.read().await;
-        let item_path = OwnedObjectPath::try_from(format!("{}/{n_items}", self.path)).unwrap();
+        let item_path = self.new_item_path()?;
 
         let item = item::Item::new(
             item,
@@ -264,8 +268,6 @@ impl Collection {
             self.path.clone(),
             item_path.clone(),
         );
-        *self.item_index.write().await = n_items + 1;
-
         let object_server = self.service.object_server();
         let signal_emitter = self.service.signal_emitter(&self.path)?;
 
@@ -303,12 +305,9 @@ impl Collection {
 
     #[zbus(property, name = "Items")]
     pub async fn items(&self) -> Vec<OwnedObjectPath> {
-        self.items
-            .lock()
-            .await
-            .iter()
-            .map(|i| i.path().to_owned().into())
-            .collect()
+        // Deliberately do not expose a collection-wide item directory. Clients
+        // must use SearchItems with at least one lookup attribute instead.
+        Vec::new()
     }
 
     #[zbus(property, name = "Label")]
@@ -407,7 +406,6 @@ impl Collection {
             label: Arc::new(Mutex::new(label.to_owned())),
             modified: Arc::new(Mutex::new(modified)),
             alias: Arc::new(Mutex::new(alias.to_owned())),
-            item_index: Arc::new(RwLock::new(0)),
             path: OwnedObjectPath::try_from(format!(
                 "/org/freedesktop/secrets/collection/{sanitized_label}"
             ))
@@ -420,6 +418,21 @@ impl Collection {
 
     pub fn path(&self) -> &ObjectPath<'_> {
         &self.path
+    }
+
+    /// Item paths are intentionally opaque so callers cannot walk the
+    /// collection by incrementing a predictable numeric suffix.
+    fn new_item_path(&self) -> Result<OwnedObjectPath, ServiceError> {
+        let mut random = [0_u8; 16];
+        getrandom::fill(&mut random)
+            .map_err(|err| custom_service_error(&format!("Failed to generate item ID: {err}")))?;
+        let suffix = random
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+
+        OwnedObjectPath::try_from(format!("{}/{suffix}", self.path))
+            .map_err(|err| custom_service_error(&format!("Failed to create item path: {err}")))
     }
 
     pub async fn set_alias(&self, alias: &str) {
@@ -548,23 +561,19 @@ impl Collection {
         let keyring_items = keyring.items().await?;
         let mut items = self.items.lock().await;
         let object_server = self.service.object_server();
-        let mut n_items = 1;
-
         for keyring_item in keyring_items {
-            let item_path = OwnedObjectPath::try_from(format!("{}/{n_items}", self.path)).unwrap();
+            let item_path = self.new_item_path().map_err(|err| {
+                Error::Zbus(zbus::Error::FDO(Box::new(zbus::fdo::Error::Failed(err.to_string()))))
+            })?;
             let item = item::Item::new(
                 keyring_item.map_err(Error::InvalidItem)?,
                 self.service.clone(),
                 self.path.clone(),
                 item_path.clone(),
             );
-            n_items += 1;
-
             items.push(item.clone());
             object_server.at(item_path, item).await?;
         }
-
-        *self.item_index.write().await = n_items;
 
         Ok(())
     }

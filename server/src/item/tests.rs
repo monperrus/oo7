@@ -195,16 +195,16 @@ async fn delete_item() -> Result<(), Box<dyn std::error::Error>> {
         .create_item("Test Item", &[("app", "test")], &dbus_secret, false, None)
         .await?;
 
-    // Verify item exists
+    // The collection directory must not reveal item paths.
     let items = setup.collections[0].items().await?;
-    assert_eq!(items.len(), 1);
+    assert!(items.is_empty());
 
     // Delete item
     item.delete(None).await?;
 
-    // Verify item is deleted
+    // It remains non-enumerating after deletion.
     let items = setup.collections[0].items().await?;
-    assert_eq!(items.len(), 0, "Item should be deleted from collection");
+    assert!(items.is_empty());
     Ok(())
 }
 
@@ -461,7 +461,7 @@ async fn delete_locked_item_with_prompt() -> Result<(), Box<dyn std::error::Erro
         .await?;
 
     let items = default_collection.items().await?;
-    assert_eq!(items.len(), 1, "Should have one item");
+    assert!(items.is_empty(), "Items must not disclose item paths");
 
     let collection = setup
         .server
@@ -477,7 +477,7 @@ async fn delete_locked_item_with_prompt() -> Result<(), Box<dyn std::error::Erro
     item.delete(None).await?;
 
     let items = default_collection.items().await?;
-    assert_eq!(items.len(), 0, "Item should be deleted after prompt");
+    assert!(items.is_empty(), "Items must not disclose item paths");
 
     Ok(())
 }

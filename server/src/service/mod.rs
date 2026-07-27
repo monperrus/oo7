@@ -177,6 +177,12 @@ impl Service {
         &self,
         attributes: HashMap<String, String>,
     ) -> Result<(Vec<OwnedObjectPath>, Vec<OwnedObjectPath>), ServiceError> {
+        if attributes.is_empty() {
+            return Err(custom_service_error(
+                "Refusing an empty SearchItems query: provide at least one lookup attribute.",
+            ));
+        }
+
         let mut unlocked = Vec::new();
         let mut locked = Vec::new();
         let collections = self.collections.lock().await;

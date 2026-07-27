@@ -29,10 +29,14 @@ async fn create_item_plain() -> Result<(), Box<dyn std::error::Error>> {
         )
         .await?;
 
-    // Verify item exists in collection
+    // The Items property must not disclose the collection's item paths.
     let items = setup.collections[0].items().await?;
-    assert_eq!(items.len(), 1, "Collection should have one item");
-    assert_eq!(items[0].inner().path(), item.inner().path());
+    assert!(items.is_empty(), "Items must not disclose item paths");
+    let found = setup.collections[0]
+        .search_items(&[("application", "test-app")])
+        .await?;
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].inner().path(), item.inner().path());
 
     // Verify item label
     let label = item.label().await?;
@@ -67,10 +71,14 @@ async fn create_item_encrypted() -> Result<(), Box<dyn std::error::Error>> {
         )
         .await?;
 
-    // Verify item exists
+    // Item paths remain available only through a targeted lookup.
     let items = setup.collections[0].items().await?;
-    assert_eq!(items.len(), 1, "Collection should have one item");
-    assert_eq!(items[0].inner().path(), item.inner().path());
+    assert!(items.is_empty(), "Items must not disclose item paths");
+    let found = setup.collections[0]
+        .search_items(&[("application", "test-app")])
+        .await?;
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].inner().path(), item.inner().path());
 
     Ok(())
 }
@@ -220,9 +228,9 @@ async fn create_item_with_replace() -> Result<(), Box<dyn std::error::Error>> {
         )
         .await?;
 
-    // Verify one item exists
+    // Collection-wide item enumeration is disabled.
     let items = setup.collections[0].items().await?;
-    assert_eq!(items.len(), 1, "Should have one item");
+    assert!(items.is_empty(), "Items must not disclose item paths");
 
     // Get the secret from first item
     let retrieved1 = item1.secret(&setup.session).await?;
@@ -242,9 +250,16 @@ async fn create_item_with_replace() -> Result<(), Box<dyn std::error::Error>> {
         )
         .await?;
 
-    // Should still have only one item (replaced)
+    // The replaced item remains retrievable by its known attributes.
     let items = setup.collections[0].items().await?;
-    assert_eq!(items.len(), 1, "Should still have one item after replace");
+    assert!(items.is_empty(), "Items must not disclose item paths");
+    assert_eq!(
+        setup.collections[0]
+            .search_items(&[("application", "myapp"), ("username", "user")])
+            .await?
+            .len(),
+        1
+    );
 
     // Verify the new item has the updated secret
     let retrieved2 = item2.secret(&setup.session).await?;
@@ -473,9 +488,9 @@ async fn delete_collection() -> Result<(), Box<dyn std::error::Error>> {
         .create_item("Item 2", &[("app", "test")], &dbus_secret2, false, None)
         .await?;
 
-    // Verify items were created
+    // Collection-wide enumeration is disabled.
     let items = setup.collections[0].items().await?;
-    assert_eq!(items.len(), 2, "Should have 2 items before deletion");
+    assert!(items.is_empty(), "Items must not disclose item paths");
 
     // Get collection path for later verification
     let collection_path = setup.collections[0].inner().path().to_owned();
@@ -590,12 +605,12 @@ async fn create_item_in_locked_collection() -> Result<(), Box<dyn std::error::Er
     );
 
     let items = setup.collections[0].items().await?;
-    assert_eq!(items.len(), 1, "Collection should have one item");
-    assert_eq!(
-        items[0].inner().path(),
-        item.inner().path(),
-        "Created item should be in the collection"
-    );
+    assert!(items.is_empty(), "Items must not disclose item paths");
+    let found = setup.collections[0]
+        .search_items(&[("app", "test"), ("type", "password")])
+        .await?;
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].inner().path(), item.inner().path());
 
     let label = item.label().await?;
     assert_eq!(label, "Test Item", "Item should have correct label");
