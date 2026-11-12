@@ -99,3 +99,37 @@ async fn dismiss_prompt_cleanup() -> Result<(), Box<dyn std::error::Error>> {
 
     Ok(())
 }
+
+#[tokio::test]
+async fn unlock_after_dismissed_prompt_creates_new_prompt() -> Result<(), Box<dyn std::error::Error>>
+{
+    let setup = TestServiceSetup::plain_session(true).await?;
+    setup.lock_collection(&setup.collections[0]).await?;
+    let collection_path: super::OwnedObjectPath =
+        setup.collections[0].inner().path().to_owned().into();
+
+    let (_unlocked, first_prompt) = setup.server.unlock(vec![collection_path.clone()]).await?;
+    assert!(!first_prompt.is_empty(), "Should have a prompt path");
+
+    let prompt = oo7::dbus::api::Prompt::new(&setup.client_conn, first_prompt.clone())
+        .await?
+        .expect("Prompt should be accessible via D-Bus");
+    prompt.dismiss().await?;
+    tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
+    assert!(setup.server.prompt(&first_prompt).await.is_none());
+
+    // The collection is still locked: a new Unlock must get a live prompt,
+    // not the path of the dismissed one.
+    let (_unlocked, second_prompt) = setup.server.unlock(vec![collection_path]).await?;
+    assert!(!second_prompt.is_empty(), "Should have a prompt path");
+    assert_ne!(
+        first_prompt, second_prompt,
+        "Unlock must not return the path of a dismissed prompt"
+    );
+    assert!(
+        setup.server.prompt(&second_prompt).await.is_some(),
+        "The returned prompt must exist"
+    );
+
+    Ok(())
+}

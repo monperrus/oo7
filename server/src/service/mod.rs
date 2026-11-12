@@ -627,6 +627,12 @@ impl Service {
         self.prompts.lock().await.remove(path);
         // Also clean up pending collection if it exists
         self.pending_collections.lock().await.remove(path);
+        // A dismissed, cancelled or failed unlock prompt must not be handed
+        // out to later Unlock calls for the same objects.
+        self.pending_unlocks
+            .lock()
+            .await
+            .retain(|_, prompt_path| prompt_path.as_ref() != *path);
     }
 
     pub async fn register_prompt(&self, path: OwnedObjectPath, prompt: Prompt) {
