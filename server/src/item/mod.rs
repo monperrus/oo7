@@ -14,6 +14,8 @@ use crate::{Service, collection::Collection, error::custom_service_error};
 
 /// Attribute names with their values MACed with a collection's search key.
 pub(crate) type LockedIndex = Vec<(String, Mac)>;
+/// Searched attributes hashed with a collection's search key.
+pub(crate) type LockedQuery = [(String, Result<Mac, oo7::crypto::Error>)];
 
 #[derive(Clone)]
 pub struct Item {
@@ -352,7 +354,7 @@ impl Item {
     /// the searched attributes MACed with the same key as the index.
     pub(crate) async fn matches_locked_index(
         &self,
-        query: &[(String, Result<Mac, oo7::crypto::Error>)],
+        query: &LockedQuery,
         attributes: &HashMap<String, String>,
     ) -> bool {
         let index = self.locked_index.lock().await;

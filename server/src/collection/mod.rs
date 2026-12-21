@@ -309,7 +309,7 @@ impl Collection {
         // concurrent GetSecret callers.
         let existing_items = if replace {
             let items = self
-                .search_items_with_key(&attributes, key.as_deref(), true)
+                .search_items_with_key(&attributes, key.as_deref(), true, None)
                 .await?;
             if items.is_empty() { None } else { Some(items) }
         } else {
@@ -585,19 +585,14 @@ impl Collection {
                     }
                 })
                 .collect();
-            let mut matching = self.search_items_with_key(&hashed, None, false).await?;
-            if let Some(search_key) = &self.search_key {
-                let query = attributes.hash(search_key);
-                let items = self.items.lock().await;
-                for item in items.iter() {
-                    if item.matches_locked_index(&query, attributes).await
-                        && !matching.iter().any(|m| m.path() == item.path())
-                    {
-                        matching.push(item.clone());
-                    }
-                }
-            }
-            return Ok(matching);
+            let query = self
+                .search_key
+                .as_ref()
+                .map(|search_key| attributes.hash(search_key));
+            let index_query = query.as_deref().map(|query| (query, attributes));
+            return self
+                .search_items_with_key(&hashed, None, false, index_query)
+                .await;
         }
         let key = keyring
             .as_unlocked()
@@ -606,7 +601,7 @@ impl Collection {
             .map_err(|err| custom_service_error(&format!("Failed to derive key: {err}")))?;
         drop(keyring_guard);
 
-        self.search_items_with_key(attributes, key.as_deref(), false)
+        self.search_items_with_key(attributes, key.as_deref(), false, None)
             .await
     }
 
@@ -615,21 +610,32 @@ impl Collection {
         attributes: &HashMap<String, String>,
         key: Option<&oo7::Key>,
         exact: bool,
+        index_query: Option<(&item::LockedQuery, &HashMap<String, String>)>,
     ) -> Result<Vec<item::Item>, ServiceError> {
         let mut matching_items = Vec::new();
         let items = self.items.lock().await;
 
         for item_wrapper in items.iter() {
-            let inner = item_wrapper.inner.lock().await;
-            let Some(file_item) = inner.as_ref() else {
-                continue;
+            let matches = {
+                let inner = item_wrapper.inner.lock().await;
+                let Some(file_item) = inner.as_ref() else {
+                    continue;
+                };
+                if exact {
+                    file_item.matches_attributes_exact(attributes, key)
+                } else {
+                    file_item.matches_attributes(attributes, key)
+                }
             };
-
-            let matches = if exact {
-                file_item.matches_attributes_exact(attributes, key)
-            } else {
-                file_item.matches_attributes(attributes, key)
-            };
+            // A locked item also matches through the index built when its
+            // collection was locked.
+            let matches = matches
+                || match index_query {
+                    Some((query, searched)) => {
+                        item_wrapper.matches_locked_index(query, searched).await
+                    }
+                    None => false,
+                };
             if matches {
                 matching_items.push(item_wrapper.clone());
             }
