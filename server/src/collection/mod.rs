@@ -7,7 +7,7 @@ use std::{
 };
 
 use oo7::{
-    Secret,
+    AsAttributes, Secret,
     dbus::{
         ServiceError,
         api::{DBusSecretInner, Properties},
@@ -35,6 +35,9 @@ pub struct Collection {
     name: String,
     alias: Arc<Mutex<String>>,
     pub(crate) keyring: Arc<RwLock<Option<Keyring>>>,
+    // Random key, never written to disk, for the attribute index items keep
+    // while the collection is locked: the keyring's own key is gone then.
+    search_key: Option<Arc<oo7::Key>>,
     service: Service,
     item_index: Arc<RwLock<u32>>,
     path: OwnedObjectPath,
@@ -497,6 +500,7 @@ impl Collection {
             name: name.to_owned(),
             alias: Arc::new(Mutex::new(alias.to_owned())),
             item_index: Arc::new(RwLock::new(0)),
+            search_key: oo7::Key::generate_private_key().ok().map(Arc::new),
             path: collection_path(label)
                 .expect("Label should already be sanitized and produce valid object path"),
             created,
@@ -581,7 +585,19 @@ impl Collection {
                     }
                 })
                 .collect();
-            return self.search_items_with_key(&hashed, None, false).await;
+            let mut matching = self.search_items_with_key(&hashed, None, false).await?;
+            if let Some(search_key) = &self.search_key {
+                let query = attributes.hash(search_key);
+                let items = self.items.lock().await;
+                for item in items.iter() {
+                    if item.matches_locked_index(&query, attributes).await
+                        && !matching.iter().any(|m| m.path() == item.path())
+                    {
+                        matching.push(item.clone());
+                    }
+                }
+            }
+            return Ok(matching);
         }
         let key = keyring
             .as_unlocked()
@@ -640,7 +656,12 @@ impl Collection {
                 (Keyring::Unlocked(unlocked), true) => {
                     let items = self.items.lock().await;
                     for item in items.iter() {
+                        let index = match &self.search_key {
+                            Some(search_key) => item.build_locked_index(search_key).await,
+                            None => None,
+                        };
                         item.set_locked(locked, &unlocked).await?;
+                        item.set_locked_index(index).await;
                     }
                     drop(items);
 
@@ -668,6 +689,7 @@ impl Collection {
                     let items = self.items.lock().await;
                     for item in items.iter() {
                         item.set_locked(locked, &unlocked).await?;
+                        item.set_locked_index(None).await;
                     }
                     drop(items);
 
